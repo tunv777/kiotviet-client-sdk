@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Verify build
+        run: go build -v ./...
+
+      - name: Run tests
+        run: go test -v ./...
+
+      - name: Generate changelog
+        id: changelog
+        run: |
+          # Get the previous tag
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+
+          if [ -z "$PREV_TAG" ]; then
+            echo "changes=Initial release" >> $GITHUB_OUTPUT
+          else
+            CHANGES=$(git log $PREV_TAG..HEAD --pretty=format:"- %s" --no-merges)
+            echo "changes<<EOF" >> $GITHUB_OUTPUT
+            echo "$CHANGES" >> $GITHUB_OUTPUT
+            echo "EOF" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          body: |
+            ## Changes
+            ${{ steps.changelog.outputs.changes }}
+
+            ## Installation
+            ```bash
+            go get github.com/tunv777/kiotviet-client-sdk@${{ github.ref_name }}
+            ```
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Trigger Go module proxy to fetch the new version
+  notify-proxy:
+    name: Notify Go Proxy
+    runs-on: ubuntu-latest
+    needs: release
+    steps:
+      - name: Trigger proxy
+        run: |
+          curl -s "https://proxy.golang.org/github.com/tunv777/kiotviet-client-sdk/@v/${{ github.ref_name }}.info" || true
+          curl -s "https://sum.golang.org/lookup/github.com/tunv777/kiotviet-client-sdk@${{ github.ref_name }}" || true
